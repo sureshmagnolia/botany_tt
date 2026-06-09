@@ -307,10 +307,79 @@
                 font-size: 1.1em;
             }
             
-            #student-table {
-                font-size: 0.85em;
-                min-width: 700px;
+            #student-table-desktop {
+                display: none !important;
             }
+            #student-list-mobile {
+                display: flex !important;
+            }
+        }
+        
+        /* Mobile Card Styles */
+        #student-list-mobile {
+            display: none; /* Hidden by default */
+            flex-direction: column;
+            gap: 15px;
+        }
+        .day-card {
+            background-color: #fff;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05);
+        }
+        .day-card-header {
+            background-color: var(--header-bg);
+            color: #fff;
+            padding: 10px 15px;
+            font-size: 1.1em;
+            font-weight: 600;
+        }
+        .period-row {
+            display: flex;
+            border-top: 1px solid var(--border-color);
+        }
+        .period-row:first-child {
+            border-top: none;
+        }
+        .period-time {
+            padding: 12px 10px;
+            font-weight: 600;
+            background-color: var(--day-header-bg);
+            border-right: 1px solid var(--border-color);
+            min-width: 90px;
+            text-align: center;
+            font-size: 0.85em;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .period-details {
+            padding: 12px 15px;
+            flex-grow: 1;
+            font-size: 0.9em;
+        }
+        .period-details b { display: block; margin-bottom: 2px; color: #004d40; font-size: 1.1em; }
+        .period-details i { color: #555; }
+        .period-details hr { border-top: 1px dashed var(--border-color); border-bottom: none; border-left: none; border-right: none; margin: 8px 0; }
+        
+        /* Highlighting (works for both) */
+        .period-time.highlight-hour,
+        #student-table thead th.highlight-hour,
+        #student-table tbody td.highlight-hour {
+            background-color: var(--highlight-hour-bg) !important;
+            color: #ffffff !important;
+        }
+        .period-time.highlight-next-hour,
+        #student-table thead th.highlight-next-hour,
+        #student-table tbody td.highlight-next-hour {
+            background-color: var(--border-color) !important; /* Light teal */
+            color: #004d40 !important;
+        }
+        .day-card.highlight-day .day-card-header,
+        #student-table tbody tr.highlight-day td.day-header {
+            background-color: #7b1fa2 !important; /* Deep Purple */
+            color: #ffffff !important;
         }
 
         @media print {
@@ -718,24 +787,19 @@
                  return;
             }
             
-            let html = '<div class="table-scroll-wrapper"><table id="student-table">';
-            
-            // 1. Header Row (Periods)
+            // --- Build Desktop Table ---
+            let html = '<div class="table-scroll-wrapper" id="student-table-desktop"><table id="student-table">';
             html += '<thead><tr><th>Day / Period</th>';
             for (let i = 0; i < timetableData.periods.length; i++) {
                 const p = timetableData.periods[i];
                 html += `<th data-period-header="P${p.period}">${p.starttime} - ${p.endtime}</th>`;
             }
-            html += '</tr></thead>';
+            html += '</tr></thead><tbody>';
             
-            // 2. Body Rows (Days)
-            html += '<tbody>';
             DAYS_MAP.forEach((dayName, dayIndex) => {
                 html += `<tr><td class="day-header">${dayName}</td>`;
-                
                 for (let period = 1; period <= PERIODS; period++) {
                     const lessons = classSchedule[dayIndex][period];
-                    
                     if (lessons && lessons.length > 0) {
                         html += `<td data-period="P${period}">`;
                         html += lessons.map(l => `<b>${l.subject}</b><i>${l.teacher}</i>`).join('<hr>');
@@ -747,6 +811,34 @@
                 html += '</tr>';
             });
             html += '</tbody></table></div>';
+            
+            // --- Build Mobile List ---
+            html += '<div id="student-list-mobile">';
+            DAYS_MAP.forEach((dayName, dayIndex) => {
+                html += `<div class="day-card" data-day="${dayIndex + 1}">`;
+                html += `<div class="day-card-header">${dayName}</div>`;
+                
+                for (let period = 1; period <= PERIODS; period++) {
+                    const pDef = timetableData.periods[period - 1];
+                    const timeLabel = pDef ? `${pDef.starttime} - ${pDef.endtime}` : `Period ${period}`;
+                    
+                    const lessons = classSchedule[dayIndex][period];
+                    let detailsHtml = '';
+                    
+                    if (lessons && lessons.length > 0) {
+                        detailsHtml = lessons.map(l => `<b>${l.subject}</b><i>${l.teacher}</i>`).join('<hr>');
+                    } else {
+                        detailsHtml = `<span class="empty-cell">No class scheduled</span>`;
+                    }
+                    
+                    html += `<div class="period-row">
+                                <div class="period-time" data-period="P${period}">${timeLabel}</div>
+                                <div class="period-details">${detailsHtml}</div>
+                             </div>`;
+                }
+                html += `</div>`; // end day-card
+            });
+            html += '</div>'; // end student-list-mobile
             
             timetableContainer.innerHTML = html;
             
@@ -780,6 +872,7 @@
             const currentTime = currentHour * 60 + currentMinute; 
 
             let currentPeriod = null;
+            let nextPeriod = null;
 
             for (let i = 0; i < periodTimes.length; i++) {
                 const period = periodTimes[i];
@@ -788,40 +881,106 @@
 
                 if (currentTime >= startTime && currentTime < endTime) {
                     currentPeriod = period;
+                    if (i + 1 < periodTimes.length) {
+                        nextPeriod = periodTimes[i + 1];
+                    }
                     break; 
+                } else if (currentTime < startTime && !currentPeriod && !nextPeriod) {
+                    nextPeriod = period; // First period in the future
                 }
             }
             
-            const table = document.getElementById('student-table');
-            if (!table) return;
-
             // 1. Clear all previous highlights
-            document.querySelectorAll('#student-table .highlight-day, #student-table .highlight-hour').forEach(cell => {
-                cell.classList.remove('highlight-day', 'highlight-hour');
+            document.querySelectorAll('.highlight-day, .highlight-hour, .highlight-next-hour').forEach(cell => {
+                cell.classList.remove('highlight-day', 'highlight-hour', 'highlight-next-hour');
             });
 
-            // 2. Highlight current day (Row)
+            // 2. Highlight current day (Row/Card)
             if (currentDay >= 1 && currentDay <= 5) {
-                const currentDayRow = table.rows[currentDay]; // row 0 is header, 1 is Mon...
-                if (currentDayRow) {
-                    currentDayRow.classList.add('highlight-day');
+                // Desktop
+                const table = document.getElementById('student-table');
+                if (table) {
+                    const currentDayRow = table.rows[currentDay]; // row 0 is header, 1 is Mon...
+                    if (currentDayRow) {
+                        currentDayRow.classList.add('highlight-day');
+                    }
+                }
+                
+                // Mobile
+                const currentCard = document.querySelector(`.day-card[data-day="${currentDay}"]`);
+                if (currentCard) {
+                    currentCard.classList.add('highlight-day');
                 }
             }
             
-            // 3. Highlight current period (Column)
-            if (currentPeriod) {
-                const periodIndex = currentPeriod.thIndex; // This is 1-5
+            // 3. Highlight current period (Column/Time)
+            if (currentPeriod || nextPeriod) {
+                const table = document.getElementById('student-table');
                 
-                // Highlight header
-                if(table.rows[0].cells[periodIndex]) {
-                    table.rows[0].cells[periodIndex].classList.add('highlight-hour');
+                if (currentPeriod) {
+                    // Desktop
+                    if (table) {
+                        const periodIndex = currentPeriod.thIndex; // This is 1-5
+                        if(table.rows[0].cells[periodIndex]) {
+                            table.rows[0].cells[periodIndex].classList.add('highlight-hour');
+                        }
+                        for (let i = 1; i < table.rows.length; i++) { 
+                             if(table.rows[i].cells[periodIndex]) {
+                                table.rows[i].cells[periodIndex].classList.add('highlight-hour');
+                             }
+                        }
+                    }
+                    // Mobile
+                    const periodLabel = currentPeriod.name; // 'P1', 'P2'...
+                    document.querySelectorAll(`.period-time[data-period="${periodLabel}"]`).forEach(el => {
+                        el.classList.add('highlight-hour');
+                    });
                 }
                 
-                // Highlight all cells in that column
-                for (let i = 1; i < table.rows.length; i++) { // Start from 1 to skip header
-                     if(table.rows[i].cells[periodIndex]) {
-                        table.rows[i].cells[periodIndex].classList.add('highlight-hour');
-                     }
+                if (nextPeriod) {
+                    // Desktop
+                    if (table) {
+                        const nextIndex = nextPeriod.thIndex;
+                        if(table.rows[0].cells[nextIndex]) {
+                            table.rows[0].cells[nextIndex].classList.add('highlight-next-hour');
+                        }
+                        for (let i = 1; i < table.rows.length; i++) { 
+                             if(table.rows[i].cells[nextIndex]) {
+                                table.rows[i].cells[nextIndex].classList.add('highlight-next-hour');
+                             }
+                        }
+                    }
+                    // Mobile
+                    const nextLabel = nextPeriod.name;
+                    document.querySelectorAll(`.period-time[data-period="${nextLabel}"]`).forEach(el => {
+                        el.classList.add('highlight-next-hour');
+                    });
+                }
+            }
+            
+            // 4. Auto-scroll on mobile
+            if (window.innerWidth <= 768) {
+                let targetEl = null;
+                
+                if (currentDay >= 1 && currentDay <= 5) {
+                    const currentCard = document.querySelector(`.day-card[data-day="${currentDay}"]`);
+                    if (currentCard) {
+                        targetEl = currentCard; // Default to scrolling to the card
+                        
+                        if (currentPeriod) {
+                            const periodLabel = currentPeriod.name;
+                            const activePeriodEl = currentCard.querySelector(`.period-time[data-period="${periodLabel}"]`);
+                            if (activePeriodEl) {
+                                targetEl = activePeriodEl.closest('.period-row') || activePeriodEl;
+                            }
+                        }
+                    }
+                }
+                
+                if (targetEl) {
+                    setTimeout(() => {
+                        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 300);
                 }
             }
         }
