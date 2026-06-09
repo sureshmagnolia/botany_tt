@@ -846,7 +846,7 @@
             fullTimetableData = {};
         }
 
-        function parseXMLData(xmlDoc) {
+        function parseType1XMLData(xmlDoc) {
             clearTimetableData(); // Clear old data before parsing new
             
             const periodNodes = xmlDoc.getElementsByTagName('period');
@@ -921,6 +921,145 @@
                     weeks: card.getAttribute('weeks')
                 });
             }
+        }
+
+        // --- NEW: Parse Type 2 (Excel) XML Data ---
+        function parseType2XMLData(xmlDoc) {
+            clearTimetableData();
+
+            // Hardcode periods as requested
+            timetableData.periods = [
+                { period: "1", name: "1", starttime: "9:30", endtime: "10:30" },
+                { period: "2", name: "2", starttime: "10:30", endtime: "11:30" },
+                { period: "3", name: "3", starttime: "11:30", endtime: "12:30" },
+                { period: "4", name: "4", starttime: "1:30", endtime: "2:30" },
+                { period: "5", name: "5", starttime: "2:30", endtime: "3:30" }
+            ];
+
+            const rows = xmlDoc.getElementsByTagName('Row');
+            let lessonIdCounter = 1;
+            
+            // Generate IDs for unique entries
+            const teacherNameToId = {};
+            const subjectNameToId = {};
+            const classNameToId = {};
+            
+            let teacherIdCounter = 1;
+            let subjectIdCounter = 1;
+            let classIdCounter = 1;
+
+            // Row 0 is header usually, skip it if the first cell says Course_number
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i];
+                const cells = row.getElementsByTagName('Cell');
+                if (!cells || cells.length === 0) continue;
+                
+                const rowData = {};
+                let currentCellIndex = 1;
+                
+                for (let j = 0; j < cells.length; j++) {
+                    const cell = cells[j];
+                    const indexAttr = cell.getAttribute('ss:Index');
+                    if (indexAttr) {
+                        currentCellIndex = parseInt(indexAttr);
+                    }
+                    const dataNode = cell.getElementsByTagName('Data')[0];
+                    if (dataNode) {
+                        rowData[currentCellIndex] = dataNode.textContent.trim();
+                    }
+                    currentCellIndex++;
+                }
+
+                if (rowData[1] === 'Course_number' || !rowData[1]) {
+                    continue; // Skip header row or empty rows
+                }
+
+                const subjectName = rowData[2] || 'Unknown Subject';
+                const className = rowData[3] || 'Unknown Class';
+                
+                // --- Handle multiple teachers separated by comma in Type 2 ---
+                const teacherNamesStr = rowData[5] || 'TBD';
+                const teacherNames = teacherNamesStr.split(',').map(t => t.trim()).filter(t => t);
+                const teacherIds = [];
+
+                teacherNames.forEach(teacherName => {
+                    if (!teacherNameToId[teacherName]) {
+                        const id = 'T' + teacherIdCounter++;
+                        teacherNameToId[teacherName] = id;
+                        timetableData.teachers[id] = { short: teacherName, name: teacherName };
+                    }
+                    teacherIds.push(teacherNameToId[teacherName]);
+                });
+
+                if (teacherIds.length === 0) {
+                    // Fallback to TBD if none found
+                    if (!teacherNameToId['TBD']) {
+                        teacherNameToId['TBD'] = 'T0';
+                        timetableData.teachers['T0'] = { short: 'TBD', name: 'TBD' };
+                    }
+                    teacherIds.push('T0');
+                }
+
+                const expression = rowData[6] || '';
+                if (!expression) continue;
+
+                // Handle Subjects
+                if (!subjectNameToId[subjectName]) {
+                    const id = 'S' + subjectIdCounter++;
+                    subjectNameToId[subjectName] = id;
+                    timetableData.subjects[id] = { short: subjectName, name: subjectName };
+                }
+                const subjectId = subjectNameToId[subjectName];
+
+                // Handle Classes
+                if (!classNameToId[className]) {
+                    const id = 'C' + classIdCounter++;
+                    classNameToId[className] = id;
+                    timetableData.classes.push({ id: id, name: className, short: className });
+                }
+                const classId = classNameToId[className];
+
+                // Create Lesson
+                const lessonId = 'L' + lessonIdCounter++;
+                timetableData.lessons[lessonId] = {
+                    id: lessonId,
+                    classids: classId,
+                    subjectid: subjectId,
+                    teacherids: teacherIds // Array of teacher IDs
+                };
+
+                // Parse Expression like "1(C,E) 3(A)"
+                const expRegex = /(\d+)\(([^)]+)\)/g;
+                let match;
+                while ((match = expRegex.exec(expression)) !== null) {
+                    const period = match[1];
+                    const daysStr = match[2]; // e.g., "C,E"
+                    
+                    const daysArr = daysStr.split(',');
+                    const dayBitsArr = ['0','0','0','0','0']; // Mon, Tue, Wed, Thu, Fri
+                    
+                    daysArr.forEach(d => {
+                        const dayChar = d.trim().toUpperCase();
+                        if (dayChar === 'A') dayBitsArr[0] = '1';
+                        else if (dayChar === 'B') dayBitsArr[1] = '1';
+                        else if (dayChar === 'C') dayBitsArr[2] = '1';
+                        else if (dayChar === 'D') dayBitsArr[3] = '1';
+                        else if (dayChar === 'E') dayBitsArr[4] = '1';
+                    });
+                    
+                    const daysBitString = dayBitsArr.join('');
+                    
+                    timetableData.cards.push({
+                        lessonid: lessonId,
+                        period: period,
+                        days: daysBitString,
+                        weeks: '11' // default
+                    });
+                }
+            }
+            
+            // Sort classes by short name
+            timetableData.classes.sort((a, b) => a.short.localeCompare(b.short));
         }
 
         // --- Data Structure Builder ---
@@ -1364,7 +1503,11 @@
                 }
                 
                 // 2. Populate data structures
-                parseXMLData(xmlDoc);
+                if (xmlText.includes('urn:schemas-microsoft-com:office:spreadsheet') || xmlDoc.getElementsByTagName('Workbook').length > 0) {
+                    parseType2XMLData(xmlDoc);
+                } else {
+                    parseType1XMLData(xmlDoc);
+                }
                 
                 // 2.5 Populate faculty dropdown
                 populateFacultyDropdown();
